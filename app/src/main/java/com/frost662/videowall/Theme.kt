@@ -14,49 +14,53 @@ import android.view.Gravity
 import android.view.View
 import android.widget.TextView
 
+/**
+ * Glass theme: translucent panels with a thin light border on a soft gradient.
+ * Buttons are solid and flat (no neon gradients).
+ */
 class Palette(
     val dark: Boolean,
     val bgTop: Int,
     val bgBottom: Int,
-    val cardTop: Int,
-    val cardBottom: Int,
-    val gloss: Int,
+    val glassTop: Int,
+    val glassBottom: Int,
+    val sheen: Int,
     val stroke: Int,
+    val pillFill: Int,
     val text: Int,
     val subText: Int,
-    val accentStart: Int,
-    val accentEnd: Int,
-    val chipFill: Int,
+    val primary: Int,
+    val onPrimary: Int,
 )
 
 private val DARK = Palette(
     dark = true,
-    bgTop = 0xFF0E1224.toInt(),
-    bgBottom = 0xFF05060D.toInt(),
-    cardTop = 0xFF2B3660.toInt(),
-    cardBottom = 0xFF131930.toInt(),
-    gloss = 0x4DFFFFFF,
+    bgTop = 0xFF161B33.toInt(),
+    bgBottom = 0xFF07080F.toInt(),
+    glassTop = 0x2EFFFFFF,
+    glassBottom = 0x14FFFFFF,
+    sheen = 0x1FFFFFFF,
     stroke = 0x33FFFFFF,
-    text = 0xFFF2F4FF.toInt(),
-    subText = 0xFF9AA3C7.toInt(),
-    accentStart = 0xFF7C5CFF.toInt(),
-    accentEnd = 0xFF3EC7FF.toInt(),
-    chipFill = 0x1FFFFFFF,
+    pillFill = 0x1FFFFFFF,
+    text = 0xFFF3F5FF.toInt(),
+    subText = 0xFF9AA2C2.toInt(),
+    primary = 0xFFF3F5FF.toInt(),
+    onPrimary = 0xFF111426.toInt(),
 )
 
 private val LIGHT = Palette(
     dark = false,
-    bgTop = 0xFFF4F7FF.toInt(),
-    bgBottom = 0xFFD9E3FF.toInt(),
-    cardTop = 0xFFFFFFFF.toInt(),
-    cardBottom = 0xFFE8EEFF.toInt(),
-    gloss = 0xB3FFFFFF.toInt(),
-    stroke = 0x221A2550,
-    text = 0xFF1A1F36.toInt(),
-    subText = 0xFF5B6485.toInt(),
-    accentStart = 0xFF6A4DFF.toInt(),
-    accentEnd = 0xFF2BB3F5.toInt(),
-    chipFill = 0x142A3A7A,
+    bgTop = 0xFFEEF2FF.toInt(),
+    bgBottom = 0xFFF8FAFF.toInt(),
+    glassTop = 0xB3FFFFFF.toInt(),
+    glassBottom = 0x80FFFFFF.toInt(),
+    sheen = 0x66FFFFFF,
+    stroke = 0x331A2550,
+    pillFill = 0x99FFFFFF.toInt(),
+    text = 0xFF111426.toInt(),
+    subText = 0xFF5A6285.toInt(),
+    primary = 0xFF111426.toInt(),
+    onPrimary = 0xFFFFFFFF.toInt(),
 )
 
 fun isDarkMode(context: Context): Boolean = when (Prefs(context).themeMode) {
@@ -88,29 +92,29 @@ fun applyWindow(activity: Activity, p: Palette) {
 fun backgroundDrawable(p: Palette): Drawable =
     GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(p.bgTop, p.bgBottom))
 
-/** Glossy card: a vertical gradient with a bright sheen fading out from the top. */
+/** Glass panel: translucent gradient, thin border, and a light sheen at the top. */
 fun cardDrawable(context: Context, p: Palette): Drawable {
-    val radius = context.dp(20f).toFloat()
-    val base = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(p.cardTop, p.cardBottom))
+    val radius = context.dp(22f).toFloat()
+    val base = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(p.glassTop, p.glassBottom))
     base.cornerRadius = radius
     base.setStroke(context.dp(1f), p.stroke)
-    val sheen = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(p.gloss, 0x00FFFFFF))
+    val sheen = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(p.sheen, 0x00FFFFFF))
     sheen.cornerRadius = radius
     return LayerDrawable(arrayOf<Drawable>(base, sheen))
 }
 
+/** Solid primary pill when [selected], otherwise a glass pill. */
 fun pillDrawable(context: Context, p: Palette, selected: Boolean): Drawable {
-    val radius = context.dp(18f).toFloat()
+    val radius = context.dp(16f).toFloat()
     return if (selected) {
-        val base = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(p.accentStart, p.accentEnd))
+        val base = GradientDrawable()
         base.cornerRadius = radius
-        val sheen = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x66FFFFFF, 0x00FFFFFF))
-        sheen.cornerRadius = radius
-        RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), LayerDrawable(arrayOf<Drawable>(base, sheen)), null)
+        base.setColor(p.primary)
+        RippleDrawable(ColorStateList.valueOf(0x33808080), base, null)
     } else {
         val base = GradientDrawable()
         base.cornerRadius = radius
-        base.setColor(p.chipFill)
+        base.setColor(p.pillFill)
         base.setStroke(context.dp(1f), p.stroke)
         RippleDrawable(ColorStateList.valueOf(0x33808080), base, null)
     }
@@ -134,7 +138,7 @@ fun label(
 
 fun stylePill(context: Context, pill: TextView, p: Palette, selected: Boolean) {
     pill.background = pillDrawable(context, p, selected)
-    pill.setTextColor(if (selected) 0xFFFFFFFF.toInt() else p.text)
+    pill.setTextColor(if (selected) p.onPrimary else p.text)
 }
 
 fun pillButton(
@@ -150,7 +154,7 @@ fun pillButton(
     pill.textSize = 15f
     pill.gravity = Gravity.CENTER
     pill.typeface = Typeface.DEFAULT_BOLD
-    val padV = context.dp(12f)
+    val padV = context.dp(13f)
     val padH = context.dp(padDp)
     pill.setPadding(padH, padV, padH, padV)
     stylePill(context, pill, p, primary)
