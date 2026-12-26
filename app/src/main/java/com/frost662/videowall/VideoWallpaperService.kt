@@ -1,8 +1,12 @@
 package com.frost662.videowall
 
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
 import android.service.wallpaper.WallpaperService
@@ -27,18 +31,23 @@ class VideoWallpaperService : WallpaperService() {
 
         private var items: List<VideoItem> = emptyList()
         private var index = 0
+        private var selection: Pair<String?, Boolean> = Pair(null, false)
         private var fill = true
-        private var muted = false
+        private var volume = 1f
+        private var speed = 1f
         private var shuffle = false
         private var timerMode = false
         private var timerMs = 15 * 60_000L
         private var pauseHidden = true
+        private var pauseLowBattery = false
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
             setTouchEventsEnabled(false)
             loadSettings()
-            items = prefs.items
+            items = effectiveItems()
+            index = startIndex()
+            selection = currentSelection()
             prefs.sp.registerOnSharedPreferenceChangeListener(this)
         }
 
@@ -68,10 +77,13 @@ class VideoWallpaperService : WallpaperService() {
 
         override fun onSharedPreferenceChanged(sp: SharedPreferences?, key: String?) {
             loadSettings()
-            val latest = prefs.items
-            if (latest != items) {
+            val latest = effectiveItems()
+            val sel = currentSelection()
+            if (latest != items || sel != selection) {
+                // The playlist or the chosen starting video changed: restart from that video.
                 items = latest
-                index = 0
+                selection = sel
+                index = startIndex()
                 playCurrent()
             } else {
                 applySettings()
@@ -82,11 +94,30 @@ class VideoWallpaperService : WallpaperService() {
 
         private fun loadSettings() {
             fill = prefs.scaleFill
-            muted = prefs.muted
+            volume = prefs.volume.coerceIn(0, 100) / 100f
+            speed = prefs.speed
             shuffle = prefs.shuffle
             timerMode = prefs.timerMode
             timerMs = prefs.timerMinutes * 60_000L
             pauseHidden = prefs.pauseWhenHidden
+            pauseLowBattery = prefs.pauseLowBattery
+        }
+
+        private fun currentSelection(): Pair<String?, Boolean> = Pair(prefs.wallpaperId, prefs.wallpaperOnly)
+
+        /** The videos to play: the whole playlist, or just the chosen video in "only" mode. */
+        private fun effectiveItems(): List<VideoItem> {
+            val all = prefs.items
+            val id = prefs.wallpaperId ?: return all
+            if (!prefs.wallpaperOnly) return all
+            val only = all.find { it.id == id } ?: return all
+            return listOf(only)
+        }
+
+        /** Position of the chosen starting video within [items]. */
+        private fun startIndex(): Int {
+            val id = prefs.wallpaperId ?: return 0
+            return items.indexOfFirst { it.id == id }.coerceAtLeast(0)
         }
 
         private fun playCurrent() {
@@ -155,10 +186,25 @@ class VideoWallpaperService : WallpaperService() {
             }
         }
 
+        private fun batteryLow(): Boolean {
+            if (!pauseLowBattery) return false
+            val battery = this@VideoWallpaperService.registerReceiver(
+                null,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+            ) ?: return false
+            val level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            val state = battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            if (level < 0 || scale <= 0) return false
+            val charging = state == BatteryManager.BATTERY_STATUS_CHARGING ||
+                state == BatteryManager.BATTERY_STATUS_FULL
+            return !charging && level * 100 / scale <= 20
+        }
+
         private fun updatePlayback() {
             val mp = player ?: return
             if (!prepared) return
-            val shouldPlay = visible || !pauseHidden
+            val shouldPlay = (visible || !pauseHidden) && !batteryLow()
             runCatching {
                 if (shouldPlay && !mp.isPlaying) {
                     mp.start()
@@ -172,14 +218,15 @@ class VideoWallpaperService : WallpaperService() {
             val mp = player ?: return
             if (!prepared) return
             runCatching {
-                val volume = if (muted) 0f else 1f
                 mp.setVolume(volume, volume)
                 mp.setVideoScalingMode(
                     if (fill) MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
                     else MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 )
                 mp.isLooping = items.size == 1 || timerMode
+                mp.playbackParams = PlaybackParams().setSpeed(speed)
             }
+            updatePlayback()
         }
 
         private fun releasePlayer() {

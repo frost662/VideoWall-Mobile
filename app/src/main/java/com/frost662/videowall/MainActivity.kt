@@ -1,28 +1,25 @@
 package com.frost662.videowall
 
 import android.app.Activity
-import android.app.WallpaperManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.Outline
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
-import android.util.LruCache
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
+import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
 
@@ -34,7 +31,6 @@ class MainActivity : Activity() {
     private lateinit var countText: TextView
     private lateinit var emptyText: TextView
     private lateinit var statusText: TextView
-    private val thumbs = LruCache<String, Bitmap>(40)
     private val main = Handler(Looper.getMainLooper())
     private var shownDark = false
 
@@ -61,10 +57,7 @@ class MainActivity : Activity() {
         val header = LinearLayout(this)
         header.orientation = LinearLayout.HORIZONTAL
         header.gravity = Gravity.CENTER_VERTICAL
-        header.addView(
-            titles,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        )
+        header.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(
             pillButton(this, palette, "Settings", false) {
                 startActivity(Intent(this, SettingsActivity::class.java))
@@ -72,15 +65,18 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         )
 
-        // Playlist cards
+        // Playlist grid of covers
         adapter = LibraryAdapter()
-        val list = ListView(this)
-        list.divider = ColorDrawable(0x00000000)
-        list.dividerHeight = dp(12f)
-        list.isVerticalScrollBarEnabled = false
-        list.clipToPadding = false
-        list.setPadding(0, dp(12f), 0, dp(12f))
-        list.adapter = adapter
+        val grid = GridView(this)
+        grid.numColumns = 2
+        grid.horizontalSpacing = dp(12f)
+        grid.verticalSpacing = dp(16f)
+        grid.isVerticalScrollBarEnabled = false
+        grid.clipToPadding = false
+        grid.setPadding(0, dp(8f), 0, dp(12f))
+        grid.selector = ColorDrawable(0x00000000)
+        grid.adapter = adapter
+        grid.setOnItemClickListener { _, _, position, _ -> openDetail(position) }
 
         emptyText = label(
             this, palette,
@@ -89,12 +85,12 @@ class MainActivity : Activity() {
         )
         emptyText.gravity = Gravity.CENTER
 
-        val listHolder = FrameLayout(this)
-        listHolder.addView(
-            list,
+        val gridHolder = FrameLayout(this)
+        gridHolder.addView(
+            grid,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
-        listHolder.addView(
+        gridHolder.addView(
             emptyText,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -110,7 +106,12 @@ class MainActivity : Activity() {
         val bottom = LinearLayout(this)
         bottom.orientation = LinearLayout.HORIZONTAL
         val addButton = pillButton(this, palette, "Add videos", true) { pickVideos() }
-        val setButton = pillButton(this, palette, "Set wallpaper", false) { setAsWallpaper() }
+        val setButton = pillButton(this, palette, "Set wallpaper", false) {
+            // Play the whole playlist from the first video.
+            prefs.wallpaperId = null
+            prefs.wallpaperOnly = false
+            openWallpaperChooser(this)
+        }
         bottom.addView(
             addButton,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8f) }
@@ -122,7 +123,7 @@ class MainActivity : Activity() {
 
         root.addView(header)
         root.addView(
-            listHolder,
+            gridHolder,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(12f) }
         )
         root.addView(
@@ -149,6 +150,11 @@ class MainActivity : Activity() {
             return
         }
         refresh()
+    }
+
+    private fun openDetail(position: Int) {
+        val item = prefs.items.getOrNull(position) ?: return
+        startActivity(Intent(this, VideoDetailActivity::class.java).putExtra(VideoDetailActivity.EXTRA_ID, item.id))
     }
 
     private fun pickVideos() {
@@ -214,27 +220,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun removeAt(position: Int) {
-        val current = prefs.items.toMutableList()
-        val item = current.getOrNull(position) ?: return
-        current.removeAt(position)
-        prefs.items = current
-        val ctx = applicationContext
-        LibraryFiles.background { LibraryFiles.delete(ctx, item) }
-        refresh()
-    }
-
-    private fun moveItem(position: Int, delta: Int) {
-        val current = prefs.items.toMutableList()
-        val target = position + delta
-        if (target !in current.indices) return
-        val tmp = current[position]
-        current[position] = current[target]
-        current[target] = tmp
-        prefs.items = current
-        refresh()
-    }
-
     private fun refresh() {
         val items = prefs.items
         adapter.submit(items)
@@ -242,59 +227,21 @@ class MainActivity : Activity() {
         countText.text = if (items.isEmpty()) {
             "Your library is empty"
         } else {
-            "${items.size} video(s) · ${LibraryFiles.formatSize(total)}"
+            "${items.size} video(s) · ${LibraryFiles.formatSize(total)} · tap a cover to set it"
         }
         emptyText.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
     }
-
-    private fun bindThumb(view: ImageView, item: VideoItem) {
-        view.tag = item.id
-        val cached = thumbs.get(item.id)
-        if (cached != null) {
-            view.setImageBitmap(cached)
-            return
-        }
-        view.setImageBitmap(null)
-        val ctx = applicationContext
-        LibraryFiles.background {
-            val bmp = LibraryFiles.thumbnail(ctx, item)
-            main.post {
-                if (bmp != null) thumbs.put(item.id, bmp)
-                if (bmp != null && view.tag == item.id) view.setImageBitmap(bmp)
-            }
-        }
-    }
-
-    private fun smallParams(ctx: Context): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            .apply { rightMargin = ctx.dp(6f) }
 
     private fun setStatus(text: String) {
         statusText.text = text
         statusText.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
     }
 
-    private fun setAsWallpaper() {
-        if (prefs.items.isEmpty()) {
-            toast("Add at least one video first")
-            return
-        }
-        val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(
-            WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
-            ComponentName(this, VideoWallpaperService::class.java)
-        )
-        try {
-            startActivity(intent)
-        } catch (e: Exception) {
-            startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
-        }
-    }
-
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
-    /** Card list: thumbnail, name, size and duration, and Up / Down / Remove buttons. */
+    /** Grid of covers: preview, number, duration badge, and title under each. */
     private inner class LibraryAdapter : BaseAdapter() {
 
         private var items: List<VideoItem> = emptyList()
@@ -314,53 +261,68 @@ class MainActivity : Activity() {
             val item = items[position]
             val ctx: Context = this@MainActivity
 
-            val card = LinearLayout(ctx)
-            card.orientation = LinearLayout.HORIZONTAL
-            card.gravity = Gravity.CENTER_VERTICAL
-            card.background = cardDrawable(ctx, palette)
-            val inner = ctx.dp(12f)
-            card.setPadding(inner, inner, inner, inner)
+            val cell = LinearLayout(ctx)
+            cell.orientation = LinearLayout.VERTICAL
 
-            val thumbSize = ctx.dp(76f)
-            val radius = ctx.dp(14f).toFloat()
-            val thumb = ImageView(ctx)
-            thumb.scaleType = ImageView.ScaleType.CENTER_CROP
-            thumb.setBackgroundColor(0x33808080)
-            thumb.clipToOutline = true
-            thumb.outlineProvider = object : ViewOutlineProvider() {
+            val frame = RatioFrame(ctx, 1.5f)
+            val radius = ctx.dp(18f).toFloat()
+            val cover = ImageView(ctx)
+            cover.scaleType = ImageView.ScaleType.CENTER_CROP
+            cover.setBackgroundColor(0x33808080)
+            cover.clipToOutline = true
+            cover.outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
                     outline.setRoundRect(0, 0, view.width, view.height, radius)
                 }
             }
-            card.addView(thumb, LinearLayout.LayoutParams(thumbSize, thumbSize))
-            bindThumb(thumb, item)
+            frame.addView(cover, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            LibraryFiles.loadThumbInto(ctx, item, cover, main)
 
-            val column = LinearLayout(ctx)
-            column.orientation = LinearLayout.VERTICAL
-            column.setPadding(ctx.dp(14f), 0, 0, 0)
+            val number = label(ctx, palette, "${position + 1}", 12f, bold = true)
+            stylePill(ctx, number, palette, true)
+            number.gravity = Gravity.CENTER
+            number.setPadding(ctx.dp(8f), ctx.dp(3f), ctx.dp(8f), ctx.dp(3f))
+            frame.addView(
+                number,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
+                    .apply {
+                        topMargin = ctx.dp(8f)
+                        leftMargin = ctx.dp(8f)
+                    }
+            )
 
-            val title = label(ctx, palette, "${position + 1}. ${item.name}", 16f, bold = true)
-            title.maxLines = 1
-            title.ellipsize = TextUtils.TruncateAt.END
-            column.addView(title)
-
-            val meta = if (item.isCached) {
-                "${LibraryFiles.formatSize(item.sizeBytes)} · ${LibraryFiles.formatDuration(item.durationMs)}"
-            } else {
-                "Not cached - tap Remove and add it again"
+            val duration = label(ctx, palette, LibraryFiles.formatDuration(item.durationMs), 11f, bold = true)
+            duration.setTextColor(0xFFFFFFFF.toInt())
+            duration.background = GradientDrawable().apply {
+                cornerRadius = ctx.dp(10f).toFloat()
+                setColor(0xAA000000.toInt())
             }
-            column.addView(label(ctx, palette, meta, 12f, color = palette.subText))
+            duration.setPadding(ctx.dp(7f), ctx.dp(2f), ctx.dp(7f), ctx.dp(2f))
+            frame.addView(
+                duration,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END)
+                    .apply {
+                        bottomMargin = ctx.dp(8f)
+                        rightMargin = ctx.dp(8f)
+                    }
+            )
+            cell.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-            val actions = LinearLayout(ctx)
-            actions.orientation = LinearLayout.HORIZONTAL
-            actions.setPadding(0, ctx.dp(8f), 0, 0)
-            actions.addView(pillButton(ctx, palette, "Up", false, 12f) { moveItem(position, -1) }, smallParams(ctx))
-            actions.addView(pillButton(ctx, palette, "Down", false, 12f) { moveItem(position, 1) }, smallParams(ctx))
-            actions.addView(pillButton(ctx, palette, "Remove", false, 12f) { removeAt(position) }, smallParams(ctx))
-            column.addView(actions)
+            val title = label(ctx, palette, item.name, 14f, bold = true)
+            title.maxLines = 2
+            title.ellipsize = TextUtils.TruncateAt.END
+            cell.addView(
+                title,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = ctx.dp(8f) }
+            )
 
-            card.addView(column, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            return card
+            val meta = if (item.isCached) LibraryFiles.formatSize(item.sizeBytes) else "Not cached - re-add it"
+            cell.addView(
+                label(ctx, palette, meta, 12f, color = palette.subText),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            )
+            return cell
         }
     }
 

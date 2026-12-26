@@ -61,6 +61,22 @@ class Prefs(context: Context) {
             sp.edit().putString(KEY_LIBRARY, arr.toString()).apply()
         }
 
+    /** Id of the video the wallpaper starts from. Null = the first video in the playlist. */
+    var wallpaperId: String?
+        get() = sp.getString("wallpaperId", null)
+        set(value) {
+            sp.edit().apply {
+                if (value == null) remove("wallpaperId") else putString("wallpaperId", value)
+            }.apply()
+        }
+
+    /** true = play only [wallpaperId], false = play the whole playlist from it. */
+    var wallpaperOnly: Boolean
+        get() = sp.getBoolean("wallpaperOnly", false)
+        set(value) {
+            sp.edit().putBoolean("wallpaperOnly", value).apply()
+        }
+
     /** true = fill the screen and crop edges, false = stretch to the screen. */
     var scaleFill: Boolean
         get() = sp.getBoolean("fill", true)
@@ -68,10 +84,18 @@ class Prefs(context: Context) {
             sp.edit().putBoolean("fill", value).apply()
         }
 
-    var muted: Boolean
-        get() = sp.getBoolean("muted", false)
+    /** 0 to 100. 0 is muted. */
+    var volume: Int
+        get() = sp.getInt("volume", 100)
         set(value) {
-            sp.edit().putBoolean("muted", value).apply()
+            sp.edit().putInt("volume", value).apply()
+        }
+
+    /** Playback speed, for example 0.5 or 2.0. */
+    var speed: Float
+        get() = sp.getFloat("speed", 1f)
+        set(value) {
+            sp.edit().putFloat("speed", value).apply()
         }
 
     /** true = pick the next video at random, false = keep playlist order. */
@@ -101,12 +125,37 @@ class Prefs(context: Context) {
             sp.edit().putBoolean("pauseHidden", value).apply()
         }
 
+    /** true = pause when battery is 20% or lower and the phone is not charging. */
+    var pauseLowBattery: Boolean
+        get() = sp.getBoolean("pauseLowBattery", false)
+        set(value) {
+            sp.edit().putBoolean("pauseLowBattery", value).apply()
+        }
+
     /** 0 = follow system, 1 = light, 2 = dark. */
     var themeMode: Int
         get() = sp.getInt("theme", 0)
         set(value) {
             sp.edit().putInt("theme", value).apply()
         }
+
+    /** Removes one video from the library and returns it, so its file can be deleted. */
+    fun removeItem(id: String): VideoItem? {
+        val current = items.toMutableList()
+        val removed = current.find { it.id == id } ?: return null
+        current.remove(removed)
+        items = current
+        if (wallpaperId == id) wallpaperId = null
+        return removed
+    }
+
+    /** Empties the library and returns the old items, so their files can be deleted. */
+    fun clearAll(): List<VideoItem> {
+        val old = items
+        items = emptyList()
+        wallpaperId = null
+        return old
+    }
 
     private fun parseItems(raw: String): List<VideoItem> {
         val arr = JSONArray(raw)

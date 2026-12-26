@@ -8,6 +8,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import kotlin.math.abs
 
 class SettingsActivity : Activity() {
 
@@ -55,12 +56,7 @@ class SettingsActivity : Activity() {
         }
 
         section(column, "Playback") { c ->
-            choice(
-                c,
-                "Order",
-                listOf("In order", "Shuffle"),
-                if (prefs.shuffle) 1 else 0
-            ) { i ->
+            choice(c, "Order", listOf("In order", "Shuffle"), if (prefs.shuffle) 1 else 0) { i ->
                 prefs.shuffle = i == 1
             }
             choice(
@@ -72,21 +68,39 @@ class SettingsActivity : Activity() {
                 prefs.timerMode = i == 1
             }
             val minutes = listOf(5, 15, 30, 60)
-            val current = minutes.indexOf(prefs.timerMinutes).let { if (it < 0) 1 else it }
+            val minuteIndex = minutes.indexOf(prefs.timerMinutes).let { if (it < 0) 1 else it }
             choice(
                 c,
                 "Timer length",
                 listOf("5 min", "15 min", "30 min", "60 min"),
-                current,
+                minuteIndex,
                 hint = "Used when videos switch on a timer."
             ) { i ->
                 prefs.timerMinutes = minutes[i]
             }
+            val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+            val speedIndex = speeds.indexOfFirst { abs(it - prefs.speed) < 0.01f }.let { if (it < 0) 2 else it }
+            choice(
+                c,
+                "Playback speed",
+                listOf("0.5x", "0.75x", "1x", "1.25x", "1.5x", "2x"),
+                speedIndex,
+                hint = "Makes the wallpaper video play slower or faster. Pitch changes with speed."
+            ) { i ->
+                prefs.speed = speeds[i]
+            }
         }
 
         section(column, "Audio") { c ->
-            choice(c, "Sound", listOf("On", "Muted"), if (prefs.muted) 1 else 0) { i ->
-                prefs.muted = i == 1
+            val levels = listOf(0, 25, 50, 100)
+            val levelIndex = levels.indexOf(prefs.volume).let { if (it < 0) 3 else it }
+            choice(
+                c,
+                "Volume",
+                listOf("Muted", "25%", "50%", "100%"),
+                levelIndex
+            ) { i ->
+                prefs.volume = levels[i]
             }
         }
 
@@ -99,6 +113,15 @@ class SettingsActivity : Activity() {
                 hint = "Pauses when the screen is off or another app covers the wallpaper."
             ) { i ->
                 prefs.pauseWhenHidden = i == 0
+            }
+            choice(
+                c,
+                "Pause on low battery",
+                listOf("On", "Off"),
+                if (prefs.pauseLowBattery) 0 else 1,
+                hint = "Pauses when the battery is 20% or lower and the phone is not charging."
+            ) { i ->
+                prefs.pauseLowBattery = i == 0
             }
         }
 
@@ -168,8 +191,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun clearLibrary() {
-        val old = prefs.items
-        prefs.items = emptyList()
+        val old = prefs.clearAll()
         val ctx = applicationContext
         LibraryFiles.background { old.forEach { LibraryFiles.delete(ctx, it) } }
         Toast.makeText(this, "Library cleared", Toast.LENGTH_SHORT).show()

@@ -5,7 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Handler
 import android.provider.OpenableColumns
+import android.util.LruCache
+import android.widget.ImageView
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -17,6 +20,27 @@ object LibraryFiles {
 
     fun background(task: () -> Unit) {
         executor.execute { task() }
+    }
+
+    private val memoryThumbs = LruCache<String, Bitmap>(60)
+
+    /** Shows a video's preview in [view], loading it in the background if needed. */
+    fun loadThumbInto(context: Context, item: VideoItem, view: ImageView, main: Handler) {
+        view.tag = item.id
+        val cached = memoryThumbs.get(item.id)
+        if (cached != null) {
+            view.setImageBitmap(cached)
+            return
+        }
+        view.setImageBitmap(null)
+        val app = context.applicationContext
+        background {
+            val bmp = thumbnail(app, item)
+            main.post {
+                if (bmp != null) memoryThumbs.put(item.id, bmp)
+                if (bmp != null && view.tag == item.id) view.setImageBitmap(bmp)
+            }
+        }
     }
 
     fun videoDir(context: Context): File = File(context.filesDir, "videos").apply { mkdirs() }
